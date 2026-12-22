@@ -283,7 +283,7 @@
   <div id="aircraft-list"></div>
 
   <!-- Refresh bar -->
-  <div id="refresh-bar">NEXT SCAN IN <span id="countdown">5</span>s · BUILD 1222-B · <span id="feed-count">–</span> IN FEED</div>
+  <div id="refresh-bar">NEXT SCAN IN <span id="countdown">5</span>s · BUILD 1222-C · <span id="feed-count">–</span> IN FEED</div>
 </div>
 
 <script>
@@ -760,7 +760,11 @@ function updateCompassUI() {
 const WORKER_URL = 'https://skywatch-lovat.vercel.app/api/aircraft';
 
 let fetchInFlight = false;
-let lastFeedInfo = '';
+let lastFeedTime = '', lastFeedCount = null;
+function feedDiag() {
+  if (lastFeedCount === null) return 'Waiting for the first feed response...';
+  return `Feed answered at ${lastFeedTime}: ${lastFeedCount} returned, ${aircraft.length} kept after range check.<br>Your position: ${userLat.toFixed(4)}, ${userLon.toFixed(4)}`;
+}
 
 async function fetchAircraft() {
   if (userLat === null || fetchInFlight) return;
@@ -782,7 +786,7 @@ async function fetchAircraft() {
       throw new Error(`HTTP ${res.status}${detail ? ' - ' + detail : ''}`);
     }
     const data = await res.json();
-    lastFeedInfo = `Feed answered at ${new Date().toLocaleTimeString()} with ${(data.ac || []).length} aircraft in range.`;
+    lastFeedTime = new Date().toLocaleTimeString(); lastFeedCount = (data.ac || []).length;
     document.getElementById('feed-count').textContent = (data.ac || []).length;
     mergeAircraft(data.ac || []);
     renderAll();
@@ -960,7 +964,7 @@ function applyLabelCounterRotation() {
 function renderCards(list) {
   const el = document.getElementById('aircraft-list');
   if (list.length === 0) {
-    el.innerHTML = '<div class="empty-msg">No aircraft detected within ' + RADIUS_NM + ' nm.<br><br>' + (lastFeedInfo || 'Waiting for the first feed response...') + '</div>';
+    el.innerHTML = '<div class="empty-msg">No aircraft detected within ' + RADIUS_NM + ' nm.<br><br>' + feedDiag() + '</div>';
     return;
   }
   el.innerHTML = list.map(a => {
