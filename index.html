@@ -283,7 +283,7 @@
   <div id="aircraft-list"></div>
 
   <!-- Refresh bar -->
-  <div id="refresh-bar">NEXT SCAN IN <span id="countdown">5</span>s · BUILD 1222-C · <span id="feed-count">–</span> IN FEED</div>
+  <div id="refresh-bar">NEXT SCAN IN <span id="countdown">5</span>s · BUILD 1222-D · <span id="feed-count">–</span> IN FEED</div>
 </div>
 
 <script>
@@ -760,6 +760,7 @@ function updateCompassUI() {
 const WORKER_URL = 'https://skywatch-lovat.vercel.app/api/aircraft';
 
 let fetchInFlight = false;
+let hasLoadedOnce = false;
 let lastFeedTime = '', lastFeedCount = null;
 function feedDiag() {
   if (lastFeedCount === null) return 'Waiting for the first feed response...';
@@ -786,18 +787,36 @@ async function fetchAircraft() {
       throw new Error(`HTTP ${res.status}${detail ? ' - ' + detail : ''}`);
     }
     const data = await res.json();
-    lastFeedTime = new Date().toLocaleTimeString(); lastFeedCount = (data.ac || []).length;
-    document.getElementById('feed-count').textContent = (data.ac || []).length;
-    mergeAircraft(data.ac || []);
+    // The two upstream sources name the aircraft array differently:
+    // adsb.lol uses "ac", adsb.fi uses "aircraft". The proxy falls back
+    // from one to the other, so accept both. (Reading only "ac" made every
+    // adsb.fi response look empty.)
+    const list = data.ac || data.aircraft || [];
+    lastFeedTime = new Date().toLocaleTimeString(); lastFeedCount = list.length;
+    document.getElementById('feed-count').textContent = list.length;
+    mergeAircraft(list);
+    // A good response always brings the main view back, even if an earlier
+    // failure had replaced it with the error screen.
+    document.getElementById('screen-error').style.display = 'none';
+    showMain();
+    hasLoadedOnce = true;
     renderAll();
     setStatus('live');
   } catch (err) {
     console.warn('ADS-B fetch failed:', err);
-    if (aircraft.length === 0) {
-      const reason = err.name === 'AbortError' ? 'request timed out' : err.message;
-      showError(`Could not connect to ADS-B feed (${reason}). Check your connection and try again.`);
+    const reason = err.name === 'AbortError' ? 'request timed out' : err.message;
+    if (!hasLoadedOnce) {
+      // Never loaded anything yet: show the error screen. The auto-retry
+      // keeps running and a successful response replaces it.
+      showError(`Could not connect to ADS-B feed (${reason}). Retrying automatically...`);
     } else {
-      setStatus('stale');
+      // Already running: never blank the page for a hiccup. Keep whatever
+      // is on screen, flag the status, and keep retrying.
+      setStatus(aircraft.length ? 'stale' : 'offline');
+      if (aircraft.length === 0) {
+        document.getElementById('aircraft-list').innerHTML =
+          '<div class="empty-msg">Connection problem (' + reason + ').<br><br>Retrying automatically...</div>';
+      }
     }
   } finally {
     clearTimeout(timeout);
