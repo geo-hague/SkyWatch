@@ -283,7 +283,7 @@
   <div id="aircraft-list"></div>
 
   <!-- Refresh bar -->
-  <div id="refresh-bar">NEXT SCAN IN <span id="countdown">5</span>s</div>
+  <div id="refresh-bar">NEXT SCAN IN <span id="countdown">5</span>s · BUILD 1222-B · <span id="feed-count">–</span> IN FEED</div>
 </div>
 
 <script>
@@ -783,6 +783,7 @@ async function fetchAircraft() {
     }
     const data = await res.json();
     lastFeedInfo = `Feed answered at ${new Date().toLocaleTimeString()} with ${(data.ac || []).length} aircraft in range.`;
+    document.getElementById('feed-count').textContent = (data.ac || []).length;
     mergeAircraft(data.ac || []);
     renderAll();
     setStatus('live');
