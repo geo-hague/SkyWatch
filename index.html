@@ -759,9 +759,15 @@ function updateCompassUI() {
 // e.g. https://your-project.vercel.app/api/aircraft
 const WORKER_URL = 'https://skywatch-lovat.vercel.app/api/aircraft';
 
+let fetchInFlight = false;
+
 async function fetchAircraft() {
-  if (userLat === null) return;
-  setStatus('scanning');
+  if (userLat === null || fetchInFlight) return;
+  fetchInFlight = true;
+  // Only show SCANNING when there's nothing on screen yet; during routine
+  // refreshes the pill used to flip to SCANNING every ping, which looks
+  // like the app dropping back to searching.
+  if (aircraft.length === 0) setStatus('scanning');
   const url = `${WORKER_URL}?lat=${userLat.toFixed(4)}&lon=${userLon.toFixed(4)}&radius=${RADIUS_NM}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
@@ -769,7 +775,7 @@ async function fetchAircraft() {
     const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    aircraft = (data.ac || []).filter(a => a.lat && a.lon);
+    mergeAircraft(data.ac || []);
     renderAll();
     setStatus('live');
   } catch (err) {
@@ -782,9 +788,17 @@ async function fetchAircraft() {
     }
   } finally {
     clearTimeout(timeout);
+    fetchInFlight = false;
     startCountdown();
   }
 }
+
+// Phones freeze timers while the page is backgrounded (switching apps,
+// screen off). Refresh right away on return instead of waiting for the
+// frozen countdown to catch up.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && userLat !== null) fetchAircraft();
+});
 
 function startCountdown() {
   clearInterval(countdownTimer);
@@ -806,8 +820,59 @@ function setStatus(state) {
   else                      { pill.className = 'status-pill red'; pill.textContent = 'OFFLINE'; }
 }
 
+// --- Aircraft persistence ---
+// ADS-B aggregators only include a plane in a response if it has a fresh
+// position report, and a plane can easily be missing from one response and
+// back in the next (a missed message, or the proxy flipping between
+// adsb.lol and adsb.fi, whose feeder coverage differs). Replacing the list
+// with each response made planes blink out of the table. Instead, every
+// plane ever seen is remembered by its ICAO hex, its position is
+// dead-reckoned forward from its last speed/track, and it's only removed
+// once it leaves the search radius.
+//
+// Safety net: a plane that stops reporting entirely (landed, transponder
+// off, left coverage) can't be tracked forever, so it's also dropped after
+// MAX_UNSEEN_MS without a fresh report.
+const MAX_UNSEEN_MS = 90000;
+const aircraftStore = new Map(); // hex -> { data, t (when we received it) }
+
+function mergeAircraft(ac) {
+  const now = Date.now();
+  ac.forEach(a => {
+    if (!a.lat || !a.lon) return;
+    const key = a.hex || (a.flight || '').trim();
+    if (key) aircraftStore.set(key, { data: a, t: now });
+  });
+}
+
+// Project a plane's last known position forward along its track.
+function extrapolate(entry, now) {
+  const a = entry.data;
+  const moving = typeof a.gs === 'number' && typeof a.track === 'number' && a.alt_baro !== 'ground';
+  if (!moving) return a;
+  const dt = (now - entry.t) / 1000 + (a.seen_pos || 0); // seconds since the position was true
+  const distNM = a.gs * dt / 3600;
+  const trk = toRad(a.track);
+  const lat = a.lat + (distNM * Math.cos(trk)) / 60;
+  const lon = a.lon + (distNM * Math.sin(trk)) / (60 * Math.cos(toRad(a.lat)));
+  return { ...a, lat, lon };
+}
+
+function getLiveAircraft() {
+  const now = Date.now();
+  const out = [];
+  for (const [key, entry] of aircraftStore) {
+    if (now - entry.t > MAX_UNSEEN_MS) { aircraftStore.delete(key); continue; }
+    const a = extrapolate(entry, now);
+    if (getDistanceNM(userLat, userLon, a.lat, a.lon) > RADIUS_NM) { aircraftStore.delete(key); continue; }
+    out.push(a);
+  }
+  return out;
+}
+
 // --- Render ---
 function renderAll() {
+  aircraft = getLiveAircraft();
   const enriched = aircraft.map(a => {
     const bearing = getBearing(userLat, userLon, a.lat, a.lon);
     const distNM = getDistanceNM(userLat, userLon, a.lat, a.lon);
