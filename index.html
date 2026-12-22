@@ -760,6 +760,7 @@ function updateCompassUI() {
 const WORKER_URL = 'https://skywatch-lovat.vercel.app/api/aircraft';
 
 let fetchInFlight = false;
+let lastFeedInfo = '';
 
 async function fetchAircraft() {
   if (userLat === null || fetchInFlight) return;
@@ -773,8 +774,15 @@ async function fetchAircraft() {
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
     const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      // The proxy explains upstream failures in its JSON body; surface that
+      // instead of just the status code.
+      let detail = '';
+      try { const j = await res.json(); detail = j.detail || j.error || ''; } catch {}
+      throw new Error(`HTTP ${res.status}${detail ? ' - ' + detail : ''}`);
+    }
     const data = await res.json();
+    lastFeedInfo = `Feed answered at ${new Date().toLocaleTimeString()} with ${(data.ac || []).length} aircraft in range.`;
     mergeAircraft(data.ac || []);
     renderAll();
     setStatus('live');
@@ -951,7 +959,7 @@ function applyLabelCounterRotation() {
 function renderCards(list) {
   const el = document.getElementById('aircraft-list');
   if (list.length === 0) {
-    el.innerHTML = '<div class="empty-msg">No aircraft detected within ' + RADIUS_NM + ' nm.<br><br>The sky looks clear above you.</div>';
+    el.innerHTML = '<div class="empty-msg">No aircraft detected within ' + RADIUS_NM + ' nm.<br><br>' + (lastFeedInfo || 'Waiting for the first feed response...') + '</div>';
     return;
   }
   el.innerHTML = list.map(a => {
